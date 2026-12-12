@@ -56,8 +56,9 @@ Object.assign(state, {lighting: 'silver', bearing, elevation});
 | shear | −2 … 2 | Signed horizontal transport, stronger at the top |
 | lift | 0 … 2 | Convection amplitude |
 | swirl | 0 … 2 | Rotation and small eddies |
-| pass | 0 … 4 | Composite, distance field, density, sun visibility, direct light |
-| slice | 0 … 1 | Density section along world Z, zero disables it |
+| pass | 0 … 6 | Composite, distance field, density, sun visibility, direct light, primitives, voxels |
+| assembly | 0 … 1 | Fraction of the assembly animation for pass 5 |
+| slice | 0 … 1 | Section coordinate along Z in density and voxel views, Y in field view |
 | reveal | 0 … 1 | Screen fraction occupied by the diagnostic view |
 | bearing | −180 … 180 | Azimuth in degrees from +Z towards +X |
 | elevation | −35 … 89 | Light elevation in degrees |
@@ -66,7 +67,7 @@ Object.assign(state, {lighting: 'silver', bearing, elevation});
 | haze | 0 … 2.5 | Atmospheric depth |
 | exposure | −2.5 … 2.5 | Stops |
 
-Use `frame(cloud, aspect)` for the authored view, or `orbit(target, distance, yaw, pitch, fov)` for a custom camera. A camera is a plain object with `position: [x,y,z]` in kilometres, `yaw` and `pitch` in radians, and `fov` in vertical degrees. Y is up. The camera looks along +Z at zero rotation. Each cloud exposes its centre of interest in `clouds[id].focus`.
+Use `frame(cloud, aspect)` for the authored view, or `orbit(target, distance, yaw, pitch, fov)` for a custom camera. A camera is a plain object with `position: [x,y,z]` in kilometres, `yaw`, `pitch` and optional `roll` in radians, and `fov` in vertical degrees. Y is up. The camera looks along +Z at zero rotation. Each cloud exposes its centre of interest in `clouds[id].focus`.
 
 ## Render calls
 
@@ -79,6 +80,12 @@ Use `frame(cloud, aspect)` for the authored view, or `orbit(target, distance, ya
 A scene has no implicit clock. The renderer samples a deformation of the density and lighting coordinates, with secondary erosion moving at three scales. For interactive speed control, keep `wind: 1` and integrate a simulation clock with `seconds += dt * speed`. For a movie, pass `frameIndex / fps` and call `renderer.still(state, camera, seconds, 3)` once per frame.
 
 Set `pass: 2, slice: 0.44` for a section through the eroded volume. Warm colours mark the intersection, blue shows mass beyond it. Pass 1 contours the coarse distance field. The grid is drawn in world space. Pass 3 maps cached optical thickness to colour. Pass 4 removes the multiple-scattering and fill terms. Set `reveal: 0.5` to compare the selected pass on the left with the complete image on the right.
+
+### Inspect the data
+
+Pass 5 renders parametric rings from the exact ellipsoid centres and radii emitted by the seed recipe. The assembly control separates the centres and scales the rings before settling them at their original values. Pass 1 shows the smooth union sampled on the coarse grid. Pass 6 projects samples from the 160 × 112 × 160 density texture. These three views show the construction space before advection. Pass 2 adds motion and fine erosion, with an optional cutaway. In pass 3, lines run along the direction of the sun and are attenuated using the optical depth cache.
+
+After drawing, `renderer.profile()` reads one 256-sample line from the GPU. The returned `lobes` array holds groups of seven floats (centre XYZ, radii XYZ and blend width). Each group of four bytes in `values` encodes distance, density, light transmittance and illuminated mass. Divide bytes by 255, then convert the first channel to kilometres with `(x − 0.5) × 1.68`. The sample axis is X for the construction views and the incident light direction for the shading views. Samples describe the stored fields, before camera-dependent detail. Copy the array if you need to retain it. GPU readback can stall drawing, so the studio only requests a profile when the inspector is open.
 
 ## How the light is built
 

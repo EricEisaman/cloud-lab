@@ -2,6 +2,8 @@
 
 A real-time volumetric cloud renderer for WebGL 2. Fly through a seeded formation, move the light across its rim, or take a section through the density field.
 
+[Open Cloud Lab](https://cloud-lab-lovis.vercel.app/) · [Fly through the sunset](https://cloud-lab-lovis.vercel.app/?experience=tide&cinema=1) · [Watch the film](https://cloud-lab-lovis.vercel.app/?film=1)
+
 ![Sunlight on an eroded cumulus rendered by Cloud Lab](preview.jpg)
 
 **Eight cloud families × seven lighting rigs.** The form is independent of the light. Change from a silver backlight to moonlight without losing the seed, camera or phase of the wind.
@@ -35,7 +37,7 @@ The renderer owns the canvas context. You own time and the camera. Call `rendere
 * [Renderer reference](engine/README.md) covers units, parameters, integration, resource ownership and limitations.
 * [Flight example](examples/index.html) shows one way to put the camera inside the cloud. From the repository root run `python3 -m http.server 8765 --bind 127.0.0.1` and open http://127.0.0.1:8765/examples/ .
 * [Motion presets](examples/experiences.mjs) pair six formations and lights with camera paths and airflow.
-* Run `node --test tests/*.test.mjs` for the deterministic geometry and camera tests.
+* Run `node --test tests/*.test.mjs` for the deterministic geometry and camera tests. Open [the WebGL stability test](tests/stability.html) via HTTP to check light variation across ten frames of a moving backlit wisp.
 
 ## Inside a frame
 
@@ -48,5 +50,13 @@ The renderer owns the canvas context. You own time and the camera. Call `rendere
 | Finish | Air shafts, temporal accumulation, tone mapping, bloom and grain. |
 
 Set `sky.pass = 2` and `sky.slice = 0.45` for a cutaway. Set `sky.pass = 4` and `sky.reveal = 0.5` to compare direct illumination with the final composite. Multiple scattering is approximated by successive orders and filtered light from neighbouring cells. Motion uses a time-varying coordinate field, with no fluid solver.
+
+The density texture is warped by erosion and motion, so its values cannot bound the distance to the next cloud. The renderer keeps the same sampling intervals through clear air to avoid missing thin backlit filaments. Set `sky.pass = 5` to see the seed ellipsoids and `sky.pass = 6` for a voxel section.
+
+### Research connections
+
+* [Henyey and Greenstein, Diffuse radiation in the Galaxy (1941)](https://articles.adsabs.harvard.edu/pdf/1941ApJ....93...70H) describes the phase function used in `forwardPhase`. The shader mixes several lobes and absorbs the normalization factor into the light weights.
+* [Bouthors et al., Interactive Multiple Anisotropic Scattering in Clouds (2008)](https://www-evasion.imag.fr/Publications/2008/BNMBC08/clouds.pdf) studies the contribution of different scattering orders. Cloud Lab approximates these contributions with a few attenuation terms and a 3D lighting cache.
+* [Wrenninge, Art-Directable Multiple Volumetric Scattering (2015)](https://history.siggraph.org/wp-content/uploads/2022/10/2015-Talks-Wrenninge_Art-Directable-Multiple-Volumetric-Scattering.pdf) describes how scaled optical depths affect cloud contrast. See `scatter` in [trace.glsl](engine/trace.glsl) for this renderer's real-time approximation.
 
 Cloud Lab is built by [Lovis Odin](https://github.com/lovisdotio).

@@ -1,4 +1,5 @@
 import {clouds, lighting, scene, direction, frame, rad} from './library.mjs';
+import {makeSamples,makeProbe} from './samples.mjs';
 import {buildForm,grid} from './forms.mjs';
 export {clouds, lighting, scene, frame, direction, orbit, defaults} from './library.mjs';
 const header='#version 300 es\n';
@@ -76,9 +77,9 @@ export async function createCloudRenderer(canvas){
     resources.push(()=>gl['delete'+type](id));
     return id;
   }
-  function program(fragment,name){
+  function program(fragment,name,vert=vertex){
     const prog=make('Program');
-    for(const [type,src] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){
+    for(const [type,src] of [[gl.VERTEX_SHADER,vert],[gl.FRAGMENT_SHADER,fragment]]){
       const sh=gl.createShader(type);
       gl.shaderSource(sh,src);
       gl.compileShader(sh);
@@ -164,6 +165,7 @@ export async function createCloudRenderer(canvas){
     gl.generateMipmap(V);
   }
 
+  let lobes,measureState,points;
   let formKey='',fieldKey='',lightKey='',previous='',offset,sequence=0,size='';
   function draw(options={},camera,time=0,{quality=1,accumulate=true,history=.88}={}){
     const s=scene(options);
@@ -171,11 +173,12 @@ export async function createCloudRenderer(canvas){
     const {span,center,extinction,kind}=clouds[cloud];
     const lamp=lighting[s.lighting];
     const w=canvas.width,h=canvas.height;
-    const {position,yaw,pitch,fov}=camera??frame(cloud,w/h);
+    const {position,yaw,pitch,fov,roll=0}=camera??frame(cloud,w/h);
     const formID=[cloud,seed].join();
     if(formID!==formKey){
       const form=buildForm(cloud,seed);
       offset=form.offset;
+      lobes=form.lobes;
       gl.activeTexture(gl.TEXTURE1);
       gl.texSubImage3D(V,0,0,0,0,...grid,gl.RED,gl.UNSIGNED_BYTE,form.data);
       formKey=formID;
@@ -208,8 +211,8 @@ export async function createCloudRenderer(canvas){
       }
       size=res;
     }
-    const id=[lightID,s.lighting,position,yaw,pitch,fov,scattering,rays,haze,exposure,s.shear,s.lift,s.swirl,s.pass,s.reveal,s.slice,res,quality].join();
-    if(id!==previous||!accumulate)sequence=0;
+    const id=[lightID,s.lighting,position,yaw,pitch,fov,scattering,rays,haze,exposure,s.shear,s.lift,s.swirl,s.pass,s.reveal,s.slice,roll,s.assembly,res,quality].join();
+    if(id!==previous||!accumulate||s.pass>=5)sequence=0;
     previous=id;
     const write=targets[sequence%2],read=targets[1-sequence%2];
     gl.viewport(0,0,w,h);
@@ -218,9 +221,15 @@ export async function createCloudRenderer(canvas){
     integrate({...lamp,...common,resolution:[w,h],angles:[yaw,pitch],eye:position,fov:fov*rad,
       subpixel:[(sequence*.754877666+.5)%1-.5,(sequence*.56984029+.5)%1-.5],
       sequence:(sequence*.61803398875)%1,blend:Math.min(history,sequence/(sequence+1)),
-      quality,flow:[s.shear,s.lift,s.swirl],diagnostic:s.pass,reveal:s.reveal,cutPlane:s.slice,
+      quality,roll,flow:[s.shear,s.lift,s.swirl],diagnostic:s.pass,reveal:s.reveal,cutPlane:s.slice,
       seconds:time*wind,scattering,rays,haze:haze*lamp.mist,exposure});
     triangle();
+    measureState={...common,cutPlane:s.slice,diagnostic:s.pass};
+    if(s.pass>=5){
+      points??=makeSamples(gl,make,program,header,shared);
+      points(lobes,{...measureState,eye:position,angles:[yaw,pitch],fov:fov*rad,
+        roll,resolution:[w,h],assembly:s.assembly,reveal:s.reveal});
+    }
     gl.bindFramebuffer(F,null);
     bind(4,T,write.tex);
     gl.generateMipmap(T);
@@ -230,7 +239,7 @@ export async function createCloudRenderer(canvas){
     const x=sun[0]*Math.cos(yaw)-sun[2]*Math.sin(yaw);
     const y=sun[1]*Math.cos(pitch)-horizontal*Math.sin(pitch);
     const q=Math.max(.01,depth)*plane;
-    const emitter=[.5+x*h/(q*w),.5+y/q];
+    const emitter=[.5+(x*Math.cos(roll)+y*Math.sin(roll))*h/(q*w),.5+(y*Math.cos(roll)-x*Math.sin(roll))/q];
     const edge=Math.min(emitter[0],emitter[1],1-emitter[0],1-emitter[1]);
     const energy=!(s.pass&&s.reveal>=1)&&depth>0?Math.min(1,Math.max(0,edge*8))*rays*haze*lamp.halo:0;
     const shaft=lamp.direct.map(c=>Math.sqrt(c)*energy*1.54);
@@ -243,5 +252,11 @@ export async function createCloudRenderer(canvas){
     for(let i=0;i<samples;i++)draw(options,camera,time,{quality:2,accumulate:i!==0,history:1});
     return canvas;
   }
-  return {draw,still,dispose(){for(const release of resources.splice(0))release();}};
+  let read;
+  function profile(){
+    if(!measureState)return null;
+    read??=makeProbe(gl,make,program,header,shared);
+    return {lobes,...read(measureState)};
+  }
+  return {draw,still,profile,dispose(){for(const release of resources.splice(0))release();}};
 }

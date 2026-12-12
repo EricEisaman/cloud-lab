@@ -38,7 +38,7 @@ export const lighting = {
 export const defaults = Object.freeze({
   cloud:'cumulus', lighting:'gold', seed:18, density:1, erosion:1.38, wind:1,
   scattering:1, rays:1, exposure:0, haze:1,
-  shear:.36, lift:.55, swirl:.32, pass:0, reveal:1, slice:0
+  shear:.36, lift:.55, swirl:.32, pass:0, reveal:1, slice:0, assembly:1
 });
 function angles(id){
   const {bearing,elevation}=lighting[id];

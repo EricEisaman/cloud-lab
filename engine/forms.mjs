@@ -15,9 +15,10 @@ export const grid=[112,80,112];
 // The edge width is expressed in km so that tiny lobes can break into mist.
 function scaffold({span,center}){
   const [nx,ny,nz]=grid;
-  const data=new Uint8Array(nx*ny*nz);
+  const data=new Uint8Array(nx*ny*nz), lobes=[];
   const [sx,sy,sz]=span.map((s,i)=>grid[i]/s);
   function puff(x,y,z,rx,ry,rz,k=.095){
+    lobes.push(x,y,z,rx,ry,rz,k);
     const r=Math.min(rx,ry,rz);
     const gain=127.5/.84, rel=1+Math.min(.86,.49/r);
     const cx=x*sx+nx*.5-.5,cy=(y-center)*sy+ny*.5-.5,cz=z*sz+nz*.5-.5;
@@ -43,7 +44,7 @@ function scaffold({span,center}){
       }
     }
   }
-  return {data,puff};
+  return {data,puff,lobes};
 }
 function cumulus({puff,rand,jitter}){
   const tilt=jitter(.17);
@@ -184,8 +185,8 @@ const recipes={cumulus,cumulonimbus,cirrus,lenticular,mammatus,stratocumulus,sup
 export function buildForm(id,seed){
   const rand=generator(seed);
   const jitter=amount=>(2*rand()-1)*amount;
-  const {data,puff}=scaffold(clouds[id]);
+  const {data,puff,lobes}=scaffold(clouds[id]);
   const offset=[rand(),rand(),rand()];
   recipes[id]({puff,rand,jitter});
-  return {data,offset};
+  return {data,offset,lobes:Float32Array.from(lobes)};
 }

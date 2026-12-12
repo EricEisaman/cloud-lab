@@ -3,7 +3,7 @@ uniform vec3 eye, zenith,horizon,below,direct,sky,bounce;
 uniform float fov, seconds, scattering, rays, haze, halo, exposure, sequence, blend;
 uniform sampler2D history;
 uniform int quality, diagnostic;
-uniform float reveal, cutPlane;
+uniform float reveal, cutPlane, roll;
 uniform vec3 flow; // horizontal shear, thermal lift, vorticity
 
 out vec4 frag;
@@ -134,7 +134,9 @@ vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float 
   float t=bounds.x;
   float stepSize=quality==2?.023:quality==1?.045:.062;
   float first=0.;
-  for(int i=0;i<282;++i){
+  // At the finest step the longest diagonal takes ~930 intervals.
+  // Preserve coverage even for a ray starting inside the volume.
+  for(int i=0;i<1024;++i){
     if(t>=bounds.y||T<.004)break;
     float ds=stepSize*(.55+.45*smoothstep(.0,.72,t)+.04*t);
     if(blanket())ds+=max(.0,t-6.)*.019;
@@ -142,7 +144,9 @@ vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float 
     float d=textureLod(field,coord(p),0.).r-.5;
     float skirt=.15*textureStrength()*min(1.48,erosion*.74);
     if(d< -skirt-.016){
-      t+=max(ds,(-d-.48*skirt)*.65);
+      // After erosion and advection d is not a safe distance. Skipping
+      // ahead can cross a thin wisp and shift every subsequent sample.
+      t+=ds;
       continue;
     }
     if(d<.39)d=boundary(p,d,quality>0);
@@ -196,77 +200,117 @@ vec3 integrate(vec3 rd,float mu,float jitter,vec3 background,vec3 air,out float 
   return rad;
 }
 
-// Inspect the same textures and deformed coordinates that feed the beauty pass.
-// The topology lines are evenly spaced in world coordinates, not screen UVs.
+vec3 labBackground(){
+  vec2 xy=gl_FragCoord.xy/resolution, p=(xy-.5)*vec2(resolution.x/resolution.y,1.);
+  float dots=1.-smoothstep(.4,1.24,length(mod(gl_FragCoord.xy,28.)-14.));
+  float g=exp(-3.7*dot(p,p));
+  return vec3(.015,.026,.051)+vec3(.031,.075,.104)*g+vec3(.11,.15,.18)*dots*.70;
+}
+
+// SDF isopleths, clipped voxel sections and irradiance with light paths.
 vec3 inspectVolume(vec3 rd,float jitter){
   vec2 hit=intersect(eye,rd);
-  float t=hit.x;
-  float T=1.;
-  vec3 sum=vec3(0.);
-  vec3 ice=vec3(.19,.66,1.),amber=vec3(1.,.43,.145);
+  float t=hit.x,T=1.;
+  vec3 result=vec3(0.);
+  vec3 cyan=vec3(.16,.7,.99),ivory=vec3(.85,.99,1.),gold=vec3(1.,.42,.095);
+  vec3 start=eye;
   float plane=origin.z+(cutPlane-.5)*span.z;
-  for(int i=0;i<282;++i){
-    if(t>=hit.y||t>34.||T<.01)break;
+  float crossing=abs(rd.z)>.0001?(plane-eye.z)/rd.z:-1.;
+  vec3 hitP=eye+rd*crossing;
+  bool cut=diagnostic==2&&cutPlane>0.;
+  if(cut&&rd.z>0.)t=max(t,crossing);
+  if(cut&&rd.z<0.)hit.y=min(hit.y,crossing);
+  vec3 beamDir=normalize(cross(sun,vec3(0.,0.,1.))+vec3(1e-7));
+  float q=dot(beamDir,eye-origin);
+  float b=dot(beamDir,rd);
+  for(int i=0;i<282;i++){
+    if(t>=hit.y||T<.006||t>39.)break;
     vec3 v=eye+rd*t;
-    vec3 p=advect(v);
     if(diagnostic==1){
-      float d=macro(p);
-      if(d>-.003){
-        vec2 e=vec2(.034,0.);
-        vec3 n=normalize(vec3(macro(p-e.xyy)-macro(p+e.xyy),
-                    macro(p-e.yxy)-macro(p+e.yxy),macro(p-e.yyx)-macro(p+e.yyx))+1e-6);
+      float d=macro(v);
+      if(d>-.002){
+        vec2 e=vec2(.039,0.);
+        vec3 n=normalize(vec3(macro(v-e.xyy)-macro(v+e.xyy),
+                    macro(v-e.yxy)-macro(v+e.yxy),macro(v-e.yyx)-macro(v+e.yyx))+1e-6);
         float rim=pow(1.-abs(dot(rd,n)),2.);
-        vec3 width=.006+max(.002,t/resolution.y)*sqrt(max(vec3(0.),1.-n*n))*1.6;
-        vec3 dist=abs(fract(p*4.+.5)-.5)*.25;
-        vec3 line=1.-smoothstep(width*.13,width,dist);
-        float grid=max(line.y,max(line.x,line.z)*.49);
-        float lambert=.5+.5*dot(n,normalize(vec3(.45,.64,-.3)));
-        sum=(.08+lambert*.24)*ice+(.23+lambert*.55)*grid*mix(ice,vec3(1.),lambert*.86)+rim*.42;
-        T=0.;
-        break;
+        float width=max(.002,t/resolution.y)*1.16;
+        float h=v.y+.03*v.z;
+        float curve=abs(fract(h*12.+.5)-.5)/12.;
+        float isoline=1.-smoothstep(width*.11,width*.88,curve);
+        float major=1.-smoothstep(width*.18,width,abs(fract(3.*h+.5)-.5)/3.);
+        float intensity=pow(max(.0,.5+.5*dot(n,normalize(vec3(.33,.72,-.7)))),2.);
+        float edge=exp(-abs(v.y-origin.y-(cutPlane-.5)*span.y)*10.);
+        vec3 tint=mix(cyan,ivory,intensity);
+        vec3 lit=tint*(.038+intensity*.21+rim*.44)
+          +mix(tint,gold,edge)*(isoline*(.5+.37*intensity)+.46*major)+gold*edge*(.65+.3*rim);
+        result=lit;T=0.;break;
       }
-      t+=max(.005,-d*.72);
+      t+=max(.003,-d*.65);
       continue;
     }
-    float ds=.036+.003*t;
-    if(diagnostic==2&&cutPlane>0.&&v.z<plane){
-      t+=rd.z>.001?max(ds,(plane-v.z)/rd.z):ds;
-      continue;
-    }
-    p=advect(v+rd*ds*jitter);
+    float ds=.037+.002*t;
+    vec3 p=advect(v+jitter*ds*rd);
     vec3 uv=coord(p);
     float d=textureLod(field,uv,0.).r-.5;
-    if(diagnostic==2&&d<-.22){t+=max(ds,-d*.41);continue;}
+    if(diagnostic==2&&d<-.24){t+=max(ds,-d*.45);continue;}
     if(abs(d)<.35)d=boundary(p,d,true);
     float k=mask(d);
+    vec4 cache=textureLod(lighting,uv,0.);
+    float depth=(1./max(.015,cache.r)-1.)/.24;
+    float vis=exp(-.21*depth);
     vec3 c;
     float tau;
     if(diagnostic==2){
-      float front=cutPlane>0.&&abs(v.z-plane)<ds*1.05?1.:0.;
-      float ramp=smoothstep(.0,.32,d);
-      c=mix(ice*.55,vec3(.82,.97,1.),ramp);
-      c=mix(c,amber*(.8+.2*cos(96.*d))+vec3(.25,.57,.57)*ramp,front);
-      tau=k*ds*(1.12+front*52.);
+      float rim=smoothstep(.0,.32,d);
+      c=mix(cyan*.45,ivory,rim)*(.67+.81*vis);
+      c+=gold*.42*cache.b;
+      tau=k*ds*1.35;
     }else{
-      vec4 cache=textureLod(lighting,uv,0.);
-      float depth=(1./max(.015,cache.r)-1.)/.24;
-      float visibility=exp(-.21*depth);
-      float openAir=.041*(1.-k)*visibility;
-      tau=ds*(k*8.+openAir);
-      c=mix(vec3(.034,.053,.14),ice*.67,sqrt(visibility));
-      c+=amber*1.65*exp(-depth)*k;
-      c*=mix(.58,1.4,k);
+      // A sheet of parallel test rays in the plane spanned by the sun
+      // and its projected normal. Beam energy is the cached transmission.
+      vec3 orth=cross(beamDir,sun);
+      float sheet=exp(-abs(dot(orth,v-origin))*6.);
+      float axis=(q+b*t)*5.25;
+      float lines=pow(.5+.5*cos(axis*6.283185),9.);
+      float lengthwise=dot(sun,v-origin);
+      float glint=pow(.5+.5*cos(lengthwise*4.4+seconds*2.2+floor(axis+.5)*17.),7.);
+      float leak=exp(-depth);
+      float beam=lines*sheet*(.52+1.26*glint)*leak;
+      float density=k*8.5;
+      float vapour=(.044+.07*sheet)*vis*(1.-k);
+      tau=ds*(density+vapour);
+      c=mix(vec3(.05,.061,.14),cyan*.59,vis);
+      c+=(ivory*.59+gold*.85)*leak*k;
+      result+=T*ds*(gold+.28*ivory)*beam*3.14;
     }
     float a=T*(1.-exp(-tau));
-    sum+=a*c;
-    T-=a;
+    result+=a*c;T-=a;
     t+=ds;
   }
-  vec2 screen=(gl_FragCoord.xy-resolution*.5)/resolution.y;
-  vec2 dotCell=mod(gl_FragCoord.xy,24.)-12.;
-  float dots=1.-smoothstep(.44,1.27,length(dotCell));
-  vec3 bg=vec3(.027,.041,.069)+ice*(.067*exp(-3.*dot(screen,screen))+.21*dots);
-  return sum+bg*T;
+  vec3 color=result+labBackground()*T;
+  if(cut&&crossing>=0.){
+    vec3 uv=coord(hitP);
+    vec2 halfWidth=abs(uv.xy-.5);
+    if(max(halfWidth.x,halfWidth.y)<.482){
+      // The section is evaluated at the intersection, independent of step jitter.
+      vec3 pos=advect(hitP);
+      float d=textureLod(field,coord(pos),0.).r-.5;
+      if(abs(d)<.38)d=boundary(pos,d,true);
+      float rho=mask(d);
+      float levels=.5+.5*cos(99.*d);
+      float iso=pow(levels,5.);
+      vec2 gr=abs(fract(hitP.xy*4.+.5)-.5);
+      float grid=(1.-smoothstep(.015,.042,min(gr.x,gr.y)));
+      float mark=step(.480,max(halfWidth.x,halfWidth.y));
+      vec3 scan=gold*(.11*grid+.015+mark*.52);
+      vec3 probe=mix(vec3(.51,.062,.024),gold+.43*ivory,smoothstep(.02,.48,d));
+      float weight=rd.z>0.?1.:T;
+      color+=weight*scan;
+      color=mix(color,probe+iso*.32*ivory+grid*.11,min(.98,weight*(.17+.82*rho)*smoothstep(-.028,.034,d)));
+      color+=weight*exp(-abs(d)*72.)*vec3(1.,.65,.27);
+    }
+  }
+  return color;
 }
 
 // Compress the upper stops gently. Encode the history before quantization.
@@ -277,6 +321,7 @@ vec3 film(vec3 x){
 }
 void main(){
   vec2 uv=(2.*(gl_FragCoord.xy+subpixel)-resolution)/resolution.y;
+  uv=mat2(cos(roll),sin(roll),-sin(roll),cos(roll))*uv;
   vec3 front=vec3(sin(angles.x),0.,cos(angles.x));
   vec3 right=vec3(front.z,0.,-front.x);
   vec3 up=UP*cos(angles.y)-front*sin(angles.y);
@@ -288,7 +333,9 @@ void main(){
   float transmittance=0.;
   vec3 color;
   float edgeX=gl_FragCoord.x-resolution.x*reveal;
-  if(diagnostic>0&&diagnostic<4&&edgeX<0.){
+  if(diagnostic>=5&&edgeX<0.){
+    color=labBackground();
+  }else if(diagnostic>0&&diagnostic<4&&edgeX<0.){
     color=inspectVolume(rd,jitter);
   }else{
     vec3 rad=integrate(rd,mu,jitter,bg,air,transmittance);

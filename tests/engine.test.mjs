@@ -93,3 +93,15 @@ test('Volume tile has four channels and a seamless 96-cube layout',()=>{
   const bytes=readFileSync(new URL('../engine/cells.dat',import.meta.url));
   assert.equal(bytes.length,4*96**3);
 });
+
+test('The inspector sees the primitives used to construct the volume',()=>{
+  const first=buildForm('cumulus',18);
+  assert.equal(first.lobes.length,225*7);
+  assert.deepEqual(first.lobes,buildForm('cumulus',18).lobes);
+  assert.notDeepEqual(first.lobes,buildForm('cumulus',19).lobes);
+  for(let i=0;i<first.lobes.length;i+=7){
+    const lobe=first.lobes.slice(i,i+7);
+    assert.ok(lobe.every(Number.isFinite));
+    assert.ok(lobe.slice(3).every(value=>value>0));
+  }
+});
