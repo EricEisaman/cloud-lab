@@ -16,6 +16,9 @@
   output { position:fixed; bottom:24px; left:24px; padding:12px 20px; background:#141721bb; border-radius:32px; z-index:2 }
   #panel { position:fixed; top:48px; right:12px; width:292px; max-height:calc(100dvh - 140px); overflow:auto; padding:14px; background:#141721ee; border-radius:16px; z-index:3 }
   #panel.hidden { display:none }
+  #fullscreenBtn { opacity:0.75 }
+  #fullscreenBtn:hover { opacity:1 }
+  body.is-fullscreen #bar, body.is-fullscreen #panel, body.is-fullscreen #toggle, body.is-fullscreen #hint, body.is-fullscreen output { display:none !important }
   #panel h3 { margin:0 0 10px 0; display:flex; justify-content:space-between; align-items:center }
   #panel label { display:block; margin:10px 0 4px 0; font-size:13px }
   #panel select { width:100%; padding:8px; border-radius:8px; background:#0b0f14; color:white; border:1px solid #2a3342 }
@@ -39,6 +42,7 @@
     <button data-mode="guided" class="active">Guided</button>
     <button data-mode="free">Free fly</button>
     <button id="tuneBtn">Tune</button>
+    <button id="fullscreenBtn">Fullscreen</button>
   </div>
 </div>
 <aside id="panel">
@@ -223,6 +227,9 @@
   buildSliders()
   syncControls()
   tuneBtn.onclick = () => panel.classList.toggle('hidden')
+  const fullscreenBtn = document.querySelector('#fullscreenBtn')
+  fullscreenBtn.onclick = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch (e) { uploadStatus.textContent = 'Fullscreen failed: ' + e.message; } }
+  document.addEventListener('fullscreenchange', () => { document.body.classList.toggle('is-fullscreen', Boolean(document.fullscreenElement)); fullscreenBtn.textContent = document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen'; })
   closePanel.onclick = () => panel.classList.add('hidden')
   cloudSelect.addEventListener('change', () => {
     state.cloud = cloudSelect.value
