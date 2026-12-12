@@ -6,13 +6,24 @@
 <style>
   body { margin:0; background:#182031; color:white; font:14px system-ui }
   canvas { display:block; width:100vw; height:100dvh; touch-action:none }
-  #bar { position:fixed; top:12px; left:12px; right:12px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; z-index:2 }
+  #bar { position:fixed; top:12px; left:12px; right:12px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; z-index:3 }
   #bar .group { display:flex; flex-wrap:wrap; gap:6px; padding:6px; background:#141721bb; border-radius:999px }
   button { cursor:pointer; padding:8px 14px; background:transparent; color:white; border:1px solid transparent; border-radius:999px; font:inherit }
   button.active { background:#e8eef4; color:#111827; border-color:#e8eef4 }
   #toggle { position:fixed; bottom:24px; left:24px; padding:12px 20px; background:#141721bb; color:white; border:0; border-radius:32px; font:inherit; z-index:2 }
   #hint { position:fixed; bottom:24px; right:24px; max-width:min(420px,80vw); padding:10px 14px; background:#141721bb; border-radius:12px; font:13px system-ui; z-index:2 }
   output { position:fixed; bottom:24px; left:24px; padding:12px 20px; background:#141721bb; border-radius:32px; z-index:2 }
+  #panel { position:fixed; top:68px; right:12px; width:292px; max-height:calc(100dvh - 140px); overflow:auto; padding:14px; background:#141721ee; border-radius:16px; z-index:3 }
+  #panel.hidden { display:none }
+  #panel h3 { margin:0 0 10px 0; display:flex; justify-content:space-between; align-items:center }
+  #panel label { display:block; margin:10px 0 4px 0; font-size:13px }
+  #panel select { width:100%; padding:8px; border-radius:8px; background:#0b0f14; color:white; border:1px solid #2a3342 }
+  .slider-row { margin:10px 0 }
+  .slider-row .row-head { display:flex; justify-content:space-between; font-size:13px; margin-bottom:4px }
+  .slider-row input { width:100% }
+  .panel-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:14px }
+  .panel-actions button { background:#e8eef4; color:#111827; border-color:#e8eef4 }
+  #panelNote { font-size:12px; opacity:0.8; line-height:1.5 }
 </style>
 <div id="bar">
   <div class="group" id="recipes">
@@ -26,22 +37,64 @@
   <div class="group" id="modes">
     <button data-mode="guided" class="active">Guided</button>
     <button data-mode="free">Free fly</button>
+    <button id="tuneBtn">Tune</button>
   </div>
 </div>
+<aside id="panel">
+  <h3><span>Tune recipe</span><button id="closePanel">Close</button></h3>
+  <label>Cloud</label>
+  <select id="cloudSelect"></select>
+  <label>Lighting</label>
+  <select id="lightingSelect"></select>
+  <div id="sliders"></div>
+  <div class="panel-actions">
+    <button id="downloadJson">Download recipe JSON</button>
+    <button id="downloadComponent">Download web component</button>
+    <button id="uploadBtn">Upload recipe</button>
+    <button id="resetBtn">Reset</button>
+  </div>
+  <p id="panelNote">Sliders edit the current recipe live. Download JSON to save it. Download web component to get a standalone HTML file with a cloud-lab element. Place that file in examples/ and open it over HTTP. Upload accepts the JSON or the web component HTML.</p>
+  <p id="uploadStatus"></p>
+</aside>
 <canvas aria-label="Fly through volumetric clouds"></canvas>
 <output>Preparing the sky...</output>
 <button id="toggle" hidden>Pause</button>
 <div id="hint"></div>
+<input type="file" id="uploadInput" hidden accept=".json,.html,application/json,text/html">
 <script type="module">
-  import {createCloudRenderer} from '../engine/index.mjs'
+  import {createCloudRenderer, clouds, lighting} from '../engine/index.mjs'
   import {Camera} from './camera.mjs'
-  import {recipe} from './experiences.mjs'
+  import {experiences, recipe} from './experiences.mjs'
   const canvas = document.querySelector('canvas')
   const status = document.querySelector('output')
   const toggle = document.querySelector('#toggle')
   const hint = document.querySelector('#hint')
+  const panel = document.querySelector('#panel')
+  const tuneBtn = document.querySelector('#tuneBtn')
+  const closePanel = document.querySelector('#closePanel')
+  const cloudSelect = document.querySelector('#cloudSelect')
+  const lightingSelect = document.querySelector('#lightingSelect')
+  const slidersEl = document.querySelector('#sliders')
+  const uploadStatus = document.querySelector('#uploadStatus')
+  const uploadInput = document.querySelector('#uploadInput')
   const recipeButtons = document.querySelectorAll('[data-recipe]')
   const modeButtons = document.querySelectorAll('[data-mode]')
+  const SLIDERS = [
+    { key: 'seed', label: 'Seed', min: 0, max: 999, step: 1 },
+    { key: 'density', label: 'Density', min: 0.2, max: 2.5, step: 0.01 },
+    { key: 'erosion', label: 'Erosion', min: 0, max: 3, step: 0.01 },
+    { key: 'wind', label: 'Wind', min: 0, max: 20, step: 0.1 },
+    { key: 'scattering', label: 'Scattering', min: 0, max: 2, step: 0.01 },
+    { key: 'rays', label: 'Rays', min: 0, max: 2, step: 0.01 },
+    { key: 'exposure', label: 'Exposure', min: -1, max: 1.5, step: 0.01 },
+    { key: 'haze', label: 'Haze', min: 0, max: 2, step: 0.01 },
+    { key: 'shear', label: 'Shear', min: -2, max: 2, step: 0.01 },
+    { key: 'lift', label: 'Lift', min: -1, max: 2.5, step: 0.01 },
+    { key: 'swirl', label: 'Swirl', min: -1, max: 2.5, step: 0.01 },
+    { key: 'bearing', label: 'Sun bearing', min: -180, max: 180, step: 0.5 },
+    { key: 'elevation', label: 'Sun elevation', min: -10, max: 60, step: 0.5 },
+    { key: 'pace', label: 'Pace', min: 0, max: 3, step: 0.01 }
+  ]
   let currentRecipe = 'passage'
   let mode = 'guided'
   let state = recipe(currentRecipe)
@@ -54,14 +107,176 @@
   let dragging = false
   let lastX = 0
   let lastY = 0
+  let doRender = () => {}
   function setActive() {
     recipeButtons.forEach(b => b.classList.toggle('active', b.dataset.recipe === currentRecipe))
     modeButtons.forEach(b => b.classList.toggle('active', b.dataset.mode === mode))
     hint.textContent = mode === 'guided' ? 'Guided: camera flies the route. Pause to hold it.' : 'Free fly: drag to look. W A S D move. Q E down up. Shift fast.'
   }
+  function syncControls() {
+    cloudSelect.value = state.cloud
+    lightingSelect.value = state.lighting
+    for (const def of SLIDERS) {
+      const input = slidersEl.querySelector('[data-slider="' + def.key + '"]')
+      const out = slidersEl.querySelector('[data-value="' + def.key + '"]')
+      if (input) input.value = state[def.key] ?? def.min
+      if (out) out.textContent = String(state[def.key] ?? '')
+    }
+  }
+  function buildSliders() {
+    for (const def of SLIDERS) {
+      const wrap = document.createElement('div')
+      wrap.className = 'slider-row'
+      const head = document.createElement('div')
+      head.className = 'row-head'
+      const lab = document.createElement('span')
+      lab.textContent = def.label
+      const val = document.createElement('span')
+      val.setAttribute('data-value', def.key)
+      val.textContent = String(state[def.key] ?? '')
+      head.appendChild(lab)
+      head.appendChild(val)
+      const input = document.createElement('input')
+      input.type = 'range'
+      input.min = String(def.min)
+      input.max = String(def.max)
+      input.step = String(def.step)
+      input.value = String(state[def.key] ?? def.min)
+      input.setAttribute('data-slider', def.key)
+      input.addEventListener('input', () => {
+        const v = def.key === 'seed' ? parseInt(input.value, 10) : parseFloat(input.value)
+        state[def.key] = v
+        val.textContent = String(v)
+        doRender()
+      })
+      wrap.appendChild(head)
+      wrap.appendChild(input)
+      slidersEl.appendChild(wrap)
+    }
+  }
+  function buildSelects() {
+    for (const [id, info] of Object.entries(clouds)) {
+      const o = document.createElement('option')
+      o.value = id
+      o.textContent = info.name
+      cloudSelect.appendChild(o)
+    }
+    for (const [id, info] of Object.entries(lighting)) {
+      const o = document.createElement('option')
+      o.value = id
+      o.textContent = info.name
+      lightingSelect.appendChild(o)
+    }
+  }
+  function downloadFile(name, content, type) {
+    const blob = new Blob([content], { type })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = name
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  function recipePayload() {
+    return { format: 'cloud-lab-recipe', version: 1, recipe: currentRecipe, params: state }
+  }
+  function buildComponentHTML() {
+    const payload = JSON.stringify(recipePayload())
+    const parts = []
+    parts.push('<!doctype html>')
+    parts.push('<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">')
+    parts.push('<title>Cloud Lab web component</title>')
+    parts.push('<style>body{margin:0;background:#182031} cloud-lab{display:block} canvas{display:block;width:100%;height:80vh}</style>')
+    parts.push("<cloud-lab data-recipe='" + payload + "'></cloud-lab>")
+    parts.push('<script type="module">')
+    parts.push("import {createCloudRenderer, scene, orbit, clouds} from '../engine/index.mjs';")
+    parts.push("class CloudLab extends HTMLElement { async connectedCallback() { const raw = this.getAttribute('data-recipe') || '{}'; const data = JSON.parse(raw); const params = data.params || data; const st = scene(params); const canvas = document.createElement('canvas'); this.appendChild(canvas); canvas.width = 960; canvas.height = 540; const engine = await createCloudRenderer(canvas); const focus = clouds[st.cloud].focus; const dist = clouds[st.cloud].distance; let yaw = 0; let last = performance.now(); function tick(now) { const dt = Math.min(0.1, (now - last) / 1000); last = now; yaw += dt * 0.07; const cam = orbit(focus, dist, yaw, clouds[st.cloud].pitch, clouds[st.cloud].fov); engine.draw(st, cam, now / 1000, { quality: 0, accumulate: false }); requestAnimationFrame(tick); } requestAnimationFrame(tick); } }")
+    parts.push("customElements.define('cloud-lab', CloudLab);")
+    parts.push('<\\/script>')
+    parts.push('</html>')
+    return parts.join('\n')
+  }
+  function applyUploaded(parsed) {
+    let params = null
+    let recipeId = currentRecipe
+    if (parsed && parsed.params) {
+      params = parsed.params
+      if (parsed.recipe && experiences[parsed.recipe]) recipeId = parsed.recipe
+    } else if (parsed && parsed.cloud) {
+      params = parsed
+    } else {
+      throw new Error('Not a Cloud Lab recipe')
+    }
+    currentRecipe = recipeId
+    state = recipe(recipeId)
+    const allowed = ['cloud', 'lighting', 'seed', 'density', 'erosion', 'wind', 'scattering', 'rays', 'exposure', 'haze', 'shear', 'lift', 'swirl', 'bearing', 'elevation', 'pace']
+    for (const k of allowed) if (params[k] !== undefined) state[k] = params[k]
+    rig.reset(state.cloud, innerWidth / innerHeight)
+    if (mode === 'guided') rig.setMode('fly', currentRecipe)
+    else rig.setMode('orbit')
+    syncControls()
+    setActive()
+    doRender()
+  }
+  buildSelects()
+  buildSliders()
+  syncControls()
+  tuneBtn.onclick = () => panel.classList.toggle('hidden')
+  closePanel.onclick = () => panel.classList.add('hidden')
+  cloudSelect.addEventListener('change', () => {
+    state.cloud = cloudSelect.value
+    rig.reset(state.cloud, innerWidth / innerHeight)
+    if (mode === 'guided') rig.setMode('fly', currentRecipe)
+    else rig.setMode('orbit')
+    doRender()
+  })
+  lightingSelect.addEventListener('change', () => {
+    state.lighting = lightingSelect.value
+    state.bearing = lighting[state.lighting].bearing
+    state.elevation = lighting[state.lighting].elevation
+    syncControls()
+    doRender()
+  })
+  document.querySelector('#downloadJson').onclick = () => {
+    downloadFile('cloud-lab-' + currentRecipe + '.json', JSON.stringify(recipePayload(), null, 2), 'application/json')
+  }
+  document.querySelector('#downloadComponent').onclick = () => {
+    downloadFile('cloud-lab-' + currentRecipe + '.html', buildComponentHTML(), 'text/html')
+  }
+  document.querySelector('#uploadBtn').onclick = () => uploadInput.click()
+  document.querySelector('#resetBtn').onclick = () => {
+    state = recipe(currentRecipe)
+    time = 0
+    rig.reset(state.cloud, innerWidth / innerHeight)
+    if (mode === 'guided') rig.setMode('fly', currentRecipe)
+    else rig.setMode('orbit')
+    syncControls()
+    setActive()
+    doRender()
+  }
+  uploadInput.addEventListener('change', async () => {
+    const file = uploadInput.files[0]
+    if (!file) return
+    try {
+      const text = await file.text()
+      let parsed = null
+      try { parsed = JSON.parse(text) } catch (e) {
+        const m1 = text.match(/data-recipe='([^']+)'/)
+        const m2 = text.match(/data-recipe="([^"]+)"/)
+        const raw = m1 ? m1[1] : (m2 ? m2[1] : null)
+        if (!raw) throw new Error('No recipe found in file')
+        parsed = JSON.parse(raw)
+      }
+      applyUploaded(parsed)
+      uploadStatus.textContent = 'Loaded ' + file.name
+    } catch (e) {
+      uploadStatus.textContent = 'Upload failed: ' + e.message
+    }
+    uploadInput.value = ''
+  })
   try {
     const engine = await createCloudRenderer(canvas)
-    function doRender() {
+    doRender = () => {
       if (mode === 'guided') rig.seek(time)
       engine.draw(state, rig.view, time, { quality: playing ? 0 : 2, accumulate: false })
     }
@@ -79,6 +294,7 @@
       rig.reset(state.cloud, innerWidth / innerHeight)
       if (mode === 'guided') rig.setMode('fly', id)
       else rig.setMode('orbit')
+      syncControls()
       setActive()
       doRender()
     }
@@ -132,6 +348,7 @@
     resize()
     label()
     setActive()
+    syncControls()
     status.hidden = true
     toggle.hidden = false
     requestAnimationFrame(tick)
